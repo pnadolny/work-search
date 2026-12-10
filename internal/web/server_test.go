@@ -236,3 +236,68 @@ func TestStaticCSS(t *testing.T) {
 		t.Fatal("css missing the page colors")
 	}
 }
+
+func TestTWCFieldsAndPDFExport(t *testing.T) {
+	ts := newTest(t)
+	page := post(t, ts.URL, "/applications", url.Values{
+		"applied_on":               {"2026-03-16"},
+		"company":                  {"Acme Corp"},
+		"activity":                 {"Interviewed"},
+		"job_type":                 {"Software Engineer"},
+		"employer_address":         {"123 Main St"},
+		"employer_city_state_zip":  {"Frisco, TX 75034"},
+		"employer_phone":           {"972-555-0100"},
+		"person_contacted":         {"Alex Smith"},
+		"contact_email":            {"on"},
+		"result_application_filed": {"on"},
+	})
+	for _, want := range []string{
+		"Interviewed",
+		"Software Engineer",
+		"123 Main St",
+		"Frisco, TX 75034",
+		"972-555-0100",
+		"Alex Smith",
+		`data-export-week="2026-03-15"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+
+	// Toggle feedback via dedicated endpoint without clearing TWC fields.
+	afterFB := post(t, ts.URL, "/applications/1/feedback", url.Values{
+		"feedback_received": {"on"},
+	})
+	if !strings.Contains(afterFB, ">2026-03-18<") || !strings.Contains(afterFB, "Interviewed") {
+		t.Fatal("feedback endpoint did not preserve TWC fields or set feedback date")
+	}
+
+	resp, err := http.PostForm(ts.URL+"/weeks/2026-03-15/pdf", url.Values{
+		"claimant_name": {"Jane Doe"},
+		"ssn":           {"123-45-6789"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PDF status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/pdf" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	pdfBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(pdfBytes), "%PDF-1.7") {
+		t.Fatalf("invalid PDF response")
+	}
+
+	// Name and SSN must not be persisted.
+	afterExport := get(t, ts.URL+"/")
+	if strings.Contains(afterExport, "Jane Doe") || strings.Contains(afterExport, "123-45-6789") {
+		t.Fatal("name or SSN was persisted after PDF export")
+	}
+}

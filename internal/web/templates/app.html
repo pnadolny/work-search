@@ -9,7 +9,7 @@
 </head>
 <body data-today="{{.Today}}">
   <header class="toolbar">
-    <div class="app-title">Work Search<span class="sub">Job applications</span></div>
+    <div class="app-title">Work Search<span class="sub">Job applications &amp; TWC log</span></div>
     <div class="spacer"></div>
     <div class="metric">{{.Count}} / {{.Target}}<small>This week</small></div>
   </header>
@@ -17,14 +17,68 @@
     {{if .Notice}}<div class="notice flash" data-ms="2500">{{.Notice}}</div>{{end}}
     {{if .Problem}}<div class="problem flash" data-ms="8000">{{.Problem}}</div>{{end}}
 
+    <datalist id="twc-activities">
+      <option value="Applied for job">
+      <option value="Submitted resume">
+      <option value="Attended job fair">
+      <option value="Interviewed">
+      <option value="Used Workforce Center">
+      <option value="Searched online">
+    </datalist>
+
     <div class="addbar">
-      <form class="add" method="post" action="/applications">
-        <label>Date <input type="date" name="applied_on" value="{{.Today}}" required></label>
-        <label>Company <input type="text" name="company" required></label>
-        <label class="check"><input data-feedback type="checkbox" name="feedback_received" value="on"> Feedback</label>
-        <label>Feedback date <input type="date" name="feedback_on"></label>
-        <button type="submit">Add</button>
+      <form class="twc-form add" method="post" action="/applications">
+        <div class="form-grid">
+          <fieldset class="group">
+            <legend>Work Search Activity</legend>
+            <div class="fields">
+              <label>Date <input type="date" name="applied_on" value="{{.Today}}" required></label>
+              <label>Activity <input type="text" name="activity" list="twc-activities" value="Applied for job" placeholder="Applied for job"></label>
+              <label>Type of Job <input type="text" name="job_type" placeholder="Role / position"></label>
+            </div>
+          </fieldset>
+          <fieldset class="group">
+            <legend>Employer / Service / Agency</legend>
+            <div class="fields">
+              <label>Company / Name <input type="text" name="company" required placeholder="Employer name"></label>
+              <label>Address or URL <input type="text" name="employer_address" placeholder="Street or website"></label>
+              <label>City, State, Zip <input type="text" name="employer_city_state_zip" placeholder="City, TX 75000"></label>
+              <label>Area Code + Phone # <input type="text" name="employer_phone" placeholder="555-555-5555"></label>
+            </div>
+          </fieldset>
+          <fieldset class="group">
+            <legend>Contact Information</legend>
+            <div class="fields">
+              <label>Person Contacted <input type="text" name="person_contacted" placeholder="Name or Online"></label>
+              <div class="checks">
+                <label class="check"><input type="checkbox" name="contact_by_mail" value="on"> By Mail</label>
+                <label class="check"><input type="checkbox" name="contact_email" value="on"> Email</label>
+                <label class="check"><input type="checkbox" name="contact_fax" value="on"> Fax #</label>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset class="group">
+            <legend>Results &amp; Feedback</legend>
+            <div class="fields">
+              <div class="checks">
+                <label class="check"><input type="checkbox" name="result_application_filed" value="on" checked> Application filed</label>
+                <label class="check"><input data-hired type="checkbox" name="result_hired" value="on"> Hired</label>
+                <label>Start date <input type="date" name="start_date"></label>
+                <label class="check"><input type="checkbox" name="result_not_hiring" value="on"> Not hiring</label>
+                <label class="check"><input type="checkbox" name="result_other" value="on"> Other</label>
+              </div>
+              <div class="checks">
+                <label class="check"><input data-feedback type="checkbox" name="feedback_received" value="on"> Feedback</label>
+                <label>Feedback date <input type="date" name="feedback_on"></label>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+        <div class="form-actions">
+          <button type="submit">Add</button>
+        </div>
       </form>
+
       <form class="settings" method="post" action="/settings">
         <span class="settings-name">Settings</span>
         <label>Weekly target <input type="number" name="weekly_target" min="1" step="1" required value="{{.Target}}"></label>
@@ -40,47 +94,121 @@
         {{if .Current}}<span class="tag">This week</span>{{end}}
         <span class="count">{{.Count}} / {{.Target}}</span>
         <span class="status {{.Status}}">{{.Status}}</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn-export" data-export-week="{{.Sunday}}" data-export-range="{{.Sunday}} – {{.Saturday}}">Export TWC PDF</button>
       </h2>
       <table class="data">
         <thead>
           <tr>
-            <th>Date</th>
-            <th>Company</th>
+            <th>Date &amp; Activity</th>
+            <th>Employer / Agency</th>
+            <th>Contact</th>
+            <th>Results</th>
             <th>Feedback</th>
-            <th>Feedback date</th>
             <th></th>
           </tr>
         </thead>
         <tbody>
           {{if not .Rows}}
-          <tr><td class="empty" colspan="5">No applications yet.</td></tr>
+          <tr><td class="empty" colspan="6">No applications yet.</td></tr>
           {{end}}
           {{range .Rows}}
           {{if .Editing}}
           <tr class="editing">
-            <td><input form="edit-{{.ID}}" type="date" name="applied_on" value="{{.AppliedOn}}" required></td>
-            <td><input form="edit-{{.ID}}" type="text" name="company" value="{{.Company}}" required></td>
-            <td><input form="edit-{{.ID}}" data-feedback type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}} aria-label="Feedback received"></td>
-            <td><input form="edit-{{.ID}}" type="date" name="feedback_on" value="{{.FeedbackOn}}"></td>
-            <td class="actions">
-              <button form="edit-{{.ID}}" type="submit">Save</button>
-              <a class="btn" href="/">Cancel</a>
-              <form id="edit-{{.ID}}" method="post" action="/applications/{{.ID}}"></form>
+            <td colspan="6">
+              <form id="edit-{{.ID}}" class="twc-form edit-form" method="post" action="/applications/{{.ID}}">
+                <div class="form-grid">
+                  <fieldset class="group">
+                    <legend>Work Search Activity</legend>
+                    <div class="fields">
+                      <label>Date <input type="date" name="applied_on" value="{{.AppliedOn}}" required></label>
+                      <label>Activity <input type="text" name="activity" list="twc-activities" value="{{.Activity}}"></label>
+                      <label>Type of Job <input type="text" name="job_type" value="{{.JobType}}"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="group">
+                    <legend>Employer / Service / Agency</legend>
+                    <div class="fields">
+                      <label>Company / Name <input type="text" name="company" value="{{.Company}}" required></label>
+                      <label>Address or URL <input type="text" name="employer_address" value="{{.EmployerAddress}}"></label>
+                      <label>City, State, Zip <input type="text" name="employer_city_state_zip" value="{{.EmployerCityStateZip}}"></label>
+                      <label>Area Code + Phone # <input type="text" name="employer_phone" value="{{.EmployerPhone}}"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="group">
+                    <legend>Contact Information</legend>
+                    <div class="fields">
+                      <label>Person Contacted <input type="text" name="person_contacted" value="{{.PersonContacted}}"></label>
+                      <div class="checks">
+                        <label class="check"><input type="checkbox" name="contact_by_mail" value="on" {{if .ContactByMail}}checked{{end}}> By Mail</label>
+                        <label class="check"><input type="checkbox" name="contact_email" value="on" {{if .ContactEmail}}checked{{end}}> Email</label>
+                        <label class="check"><input type="checkbox" name="contact_fax" value="on" {{if .ContactFax}}checked{{end}}> Fax #</label>
+                      </div>
+                    </div>
+                  </fieldset>
+                  <fieldset class="group">
+                    <legend>Results &amp; Feedback</legend>
+                    <div class="fields">
+                      <div class="checks">
+                        <label class="check"><input type="checkbox" name="result_application_filed" value="on" {{if .ResultApplicationFiled}}checked{{end}}> Application filed</label>
+                        <label class="check"><input data-hired type="checkbox" name="result_hired" value="on" {{if .ResultHired}}checked{{end}}> Hired</label>
+                        <label>Start date <input type="date" name="start_date" value="{{.StartDate}}"></label>
+                        <label class="check"><input type="checkbox" name="result_not_hiring" value="on" {{if .ResultNotHiring}}checked{{end}}> Not hiring</label>
+                        <label class="check"><input type="checkbox" name="result_other" value="on" {{if .ResultOther}}checked{{end}}> Other</label>
+                      </div>
+                      <div class="checks">
+                        <label class="check"><input data-feedback type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}}> Feedback</label>
+                        <label>Feedback date <input type="date" name="feedback_on" value="{{.FeedbackOn}}"></label>
+                      </div>
+                    </div>
+                  </fieldset>
+                </div>
+                <div class="form-actions">
+                  <button type="submit">Save</button>
+                  <a class="btn" href="/">Cancel</a>
+                </div>
+              </form>
             </td>
           </tr>
           {{else}}
           <tr>
-            <td>{{.AppliedOn}}</td>
-            <td>{{.Company}}</td>
             <td>
-              <form id="fb-{{.ID}}" method="post" action="/applications/{{.ID}}">
-                <input type="hidden" name="applied_on" value="{{.AppliedOn}}">
-                <input type="hidden" name="company" value="{{.Company}}">
+              <div class="primary">{{.AppliedOn}}</div>
+              <div class="secondary">{{.Activity}}</div>
+              {{if .JobType}}<div class="secondary muted">{{.JobType}}</div>{{end}}
+            </td>
+            <td>
+              <div class="primary">{{.Company}}</div>
+              {{if .EmployerAddress}}<div class="secondary">{{.EmployerAddress}}</div>{{end}}
+              {{if or .EmployerCityStateZip .EmployerPhone}}
+              <div class="secondary muted">{{.EmployerCityStateZip}}{{if and .EmployerCityStateZip .EmployerPhone}} · {{end}}{{.EmployerPhone}}</div>
+              {{end}}
+            </td>
+            <td>
+              {{if .PersonContacted}}<div class="primary">{{.PersonContacted}}</div>{{end}}
+              <div class="badges">
+                {{if .ContactByMail}}<span class="badge">Mail</span>{{end}}
+                {{if .ContactEmail}}<span class="badge">Email</span>{{end}}
+                {{if .ContactFax}}<span class="badge">Fax</span>{{end}}
+              </div>
+            </td>
+            <td>
+              <div class="badges">
+                {{if .ResultApplicationFiled}}<span class="badge">Application filed</span>{{end}}
+                {{if .ResultHired}}<span class="badge badge-met">Hired{{if .StartDate}} ({{.StartDate}}){{end}}</span>{{end}}
+                {{if .ResultNotHiring}}<span class="badge badge-short">Not hiring</span>{{end}}
+                {{if .ResultOther}}<span class="badge">Other</span>{{end}}
+              </div>
+            </td>
+            <td>
+              <form id="fb-{{.ID}}" method="post" action="/applications/{{.ID}}/feedback">
                 <input type="hidden" name="feedback_on" value="{{.FeedbackOn}}">
               </form>
-              <input form="fb-{{.ID}}" data-feedback data-submit type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}} aria-label="Feedback received">
+              <label class="check inline-check">
+                <input form="fb-{{.ID}}" data-feedback data-submit type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}} aria-label="Feedback received">
+                <span>{{.FeedbackOn}}</span>
+              </label>
             </td>
-            <td>{{.FeedbackOn}}</td>
             <td class="actions">
               <a class="btn" href="/?edit={{.ID}}">Edit</a>
               {{if .Confirming}}
@@ -101,6 +229,21 @@
     </section>
     {{end}}
   </main>
+  <dialog id="export-dialog" class="export-dialog">
+    <form id="export-form" method="post" action="">
+      <h3>Export TWC Work Search Log</h3>
+      <p class="export-range" id="export-range"></p>
+      <p class="export-note">Name and SSN are printed on the PDF only and are not saved.</p>
+      <div class="export-fields">
+        <label>Name <input type="text" name="claimant_name" autocomplete="off" placeholder="Full name"></label>
+        <label>Social Security # <input type="text" name="ssn" autocomplete="off" placeholder="XXX-XX-XXXX"></label>
+      </div>
+      <div class="form-actions">
+        <button type="submit">Download PDF</button>
+        <button type="button" class="btn" id="export-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
   <script>
   (function () {
     var today = document.body.getAttribute("data-today") || "";
@@ -115,6 +258,50 @@
           else if (!date.value) date.value = today;
         }
         if (this.hasAttribute("data-submit")) form.submit();
+      });
+    }
+    var hiredBoxes = document.querySelectorAll("input[data-hired]");
+    for (var j = 0; j < hiredBoxes.length; j++) {
+      hiredBoxes[j].addEventListener("change", function () {
+        var form = this.form;
+        if (!form) return;
+        var startDate = form.querySelector("input[name=start_date]");
+        if (startDate && !this.checked) {
+          startDate.value = "";
+        }
+      });
+    }
+    var dialog = document.getElementById("export-dialog");
+    var exportForm = document.getElementById("export-form");
+    var exportRange = document.getElementById("export-range");
+    var exportCancel = document.getElementById("export-cancel");
+    var exportButtons = document.querySelectorAll("[data-export-week]");
+    for (var k = 0; k < exportButtons.length; k++) {
+      exportButtons[k].addEventListener("click", function () {
+        var sunday = this.getAttribute("data-export-week");
+        var range = this.getAttribute("data-export-range");
+        exportForm.action = "/weeks/" + encodeURIComponent(sunday) + "/pdf";
+        exportRange.textContent = "Week of " + range;
+        exportForm.reset();
+        if (dialog && dialog.showModal) {
+          dialog.showModal();
+        } else {
+          exportForm.submit();
+        }
+      });
+    }
+    if (exportCancel && dialog) {
+      exportCancel.addEventListener("click", function () {
+        exportForm.reset();
+        dialog.close();
+      });
+    }
+    if (exportForm && dialog) {
+      exportForm.addEventListener("submit", function () {
+        setTimeout(function () {
+          exportForm.reset();
+          dialog.close();
+        }, 150);
       });
     }
   })();
