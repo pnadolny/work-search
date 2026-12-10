@@ -2,6 +2,8 @@
 
 A local log of submitted job applications. One Go program, one SQLite file.
 
+![Work Search](screenshot.png)
+
 ## Requirements
 
 - Go 1.26 or newer (`go version`)
