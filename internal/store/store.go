@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS applications (
   company TEXT NOT NULL,
   feedback_received INTEGER NOT NULL DEFAULT 0 CHECK (feedback_received IN (0, 1)),
   feedback_on TEXT,
+  activity TEXT NOT NULL DEFAULT 'Applied for job',
+  job_type TEXT NOT NULL DEFAULT '',
+  employer_address TEXT NOT NULL DEFAULT '',
+  employer_city_state_zip TEXT NOT NULL DEFAULT '',
+  employer_phone TEXT NOT NULL DEFAULT '',
+  person_contacted TEXT NOT NULL DEFAULT '',
+  contact_by_mail INTEGER NOT NULL DEFAULT 0 CHECK (contact_by_mail IN (0, 1)),
+  contact_email INTEGER NOT NULL DEFAULT 0 CHECK (contact_email IN (0, 1)),
+  contact_fax INTEGER NOT NULL DEFAULT 0 CHECK (contact_fax IN (0, 1)),
+  result_hired INTEGER NOT NULL DEFAULT 0 CHECK (result_hired IN (0, 1)),
+  start_date TEXT,
+  result_not_hiring INTEGER NOT NULL DEFAULT 0 CHECK (result_not_hiring IN (0, 1)),
+  result_application_filed INTEGER NOT NULL DEFAULT 1 CHECK (result_application_filed IN (0, 1)),
+  result_other INTEGER NOT NULL DEFAULT 0 CHECK (result_other IN (0, 1)),
   CHECK (
     (feedback_received = 0 AND feedback_on IS NULL) OR
     (feedback_received = 1 AND feedback_on IS NOT NULL)
@@ -40,19 +54,40 @@ CREATE INDEX IF NOT EXISTS applications_applied_on ON applications(applied_on);
 
 CREATE TABLE IF NOT EXISTS settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  weekly_target INTEGER NOT NULL CHECK (weekly_target >= 1)
+  weekly_target INTEGER NOT NULL CHECK (weekly_target >= 1),
+  claimant_name TEXT NOT NULL DEFAULT ''
 );
 
 INSERT OR IGNORE INTO settings (id, weekly_target) VALUES (1, 5);
 `
 
-// Application is one submitted application. Dates are YYYY-MM-DD civil dates.
+// Application is one work-search activity/application. Dates are YYYY-MM-DD civil dates.
 type Application struct {
-	ID               int64
-	AppliedOn        string
-	Company          string
-	FeedbackReceived bool
-	FeedbackOn       string
+	ID                     int64
+	AppliedOn              string
+	Company                string
+	FeedbackReceived       bool
+	FeedbackOn             string
+	Activity               string
+	JobType                string
+	EmployerAddress        string
+	EmployerCityStateZip   string
+	EmployerPhone          string
+	PersonContacted        string
+	ContactByMail          bool
+	ContactEmail           bool
+	ContactFax             bool
+	ResultHired            bool
+	StartDate              string
+	ResultNotHiring        bool
+	ResultApplicationFiled bool
+	ResultOther            bool
+}
+
+// Settings holds global user configuration.
+type Settings struct {
+	WeeklyTarget int
+	ClaimantName string
 }
 
 // Store is one SQLite file.
@@ -85,7 +120,76 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("schema: %w", err)
 		}
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+func migrate(db *sql.DB) error {
+	appCols, err := tableColumns(db, "applications")
+	if err != nil {
+		return err
+	}
+	appMigrations := []struct {
+		col string
+		ddl string
+	}{
+		{"activity", "ALTER TABLE applications ADD COLUMN activity TEXT NOT NULL DEFAULT 'Applied for job'"},
+		{"job_type", "ALTER TABLE applications ADD COLUMN job_type TEXT NOT NULL DEFAULT ''"},
+		{"employer_address", "ALTER TABLE applications ADD COLUMN employer_address TEXT NOT NULL DEFAULT ''"},
+		{"employer_city_state_zip", "ALTER TABLE applications ADD COLUMN employer_city_state_zip TEXT NOT NULL DEFAULT ''"},
+		{"employer_phone", "ALTER TABLE applications ADD COLUMN employer_phone TEXT NOT NULL DEFAULT ''"},
+		{"person_contacted", "ALTER TABLE applications ADD COLUMN person_contacted TEXT NOT NULL DEFAULT ''"},
+		{"contact_by_mail", "ALTER TABLE applications ADD COLUMN contact_by_mail INTEGER NOT NULL DEFAULT 0"},
+		{"contact_email", "ALTER TABLE applications ADD COLUMN contact_email INTEGER NOT NULL DEFAULT 0"},
+		{"contact_fax", "ALTER TABLE applications ADD COLUMN contact_fax INTEGER NOT NULL DEFAULT 0"},
+		{"result_hired", "ALTER TABLE applications ADD COLUMN result_hired INTEGER NOT NULL DEFAULT 0"},
+		{"start_date", "ALTER TABLE applications ADD COLUMN start_date TEXT"},
+		{"result_not_hiring", "ALTER TABLE applications ADD COLUMN result_not_hiring INTEGER NOT NULL DEFAULT 0"},
+		{"result_application_filed", "ALTER TABLE applications ADD COLUMN result_application_filed INTEGER NOT NULL DEFAULT 1"},
+		{"result_other", "ALTER TABLE applications ADD COLUMN result_other INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, m := range appMigrations {
+		if !appCols[m.col] {
+			if _, err := db.Exec(m.ddl); err != nil {
+				return err
+			}
+		}
+	}
+
+	setCols, err := tableColumns(db, "settings")
+	if err != nil {
+		return err
+	}
+	if !setCols["claimant_name"] {
+		if _, err := db.Exec("ALTER TABLE settings ADD COLUMN claimant_name TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -96,8 +200,16 @@ func (s *Store) Add(a Application, today string) (int64, error) {
 		return 0, err
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO applications (applied_on, company, feedback_received, feedback_on) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO applications (
+			applied_on, company, feedback_received, feedback_on,
+			activity, job_type, employer_address, employer_city_state_zip, employer_phone,
+			person_contacted, contact_by_mail, contact_email, contact_fax,
+			result_hired, start_date, result_not_hiring, result_application_filed, result_other
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.AppliedOn, a.Company, boolInt(a.FeedbackReceived), nullDate(a.FeedbackOn),
+		a.Activity, a.JobType, a.EmployerAddress, a.EmployerCityStateZip, a.EmployerPhone,
+		a.PersonContacted, boolInt(a.ContactByMail), boolInt(a.ContactEmail), boolInt(a.ContactFax),
+		boolInt(a.ResultHired), nullDate(a.StartDate), boolInt(a.ResultNotHiring), boolInt(a.ResultApplicationFiled), boolInt(a.ResultOther),
 	)
 	if err != nil {
 		return 0, err
@@ -114,8 +226,17 @@ func (s *Store) Update(a Application, today string) error {
 		return err
 	}
 	res, err := s.db.Exec(
-		`UPDATE applications SET applied_on = ?, company = ?, feedback_received = ?, feedback_on = ? WHERE id = ?`,
-		a.AppliedOn, a.Company, boolInt(a.FeedbackReceived), nullDate(a.FeedbackOn), a.ID,
+		`UPDATE applications SET
+			applied_on = ?, company = ?, feedback_received = ?, feedback_on = ?,
+			activity = ?, job_type = ?, employer_address = ?, employer_city_state_zip = ?, employer_phone = ?,
+			person_contacted = ?, contact_by_mail = ?, contact_email = ?, contact_fax = ?,
+			result_hired = ?, start_date = ?, result_not_hiring = ?, result_application_filed = ?, result_other = ?
+		WHERE id = ?`,
+		a.AppliedOn, a.Company, boolInt(a.FeedbackReceived), nullDate(a.FeedbackOn),
+		a.Activity, a.JobType, a.EmployerAddress, a.EmployerCityStateZip, a.EmployerPhone,
+		a.PersonContacted, boolInt(a.ContactByMail), boolInt(a.ContactEmail), boolInt(a.ContactFax),
+		boolInt(a.ResultHired), nullDate(a.StartDate), boolInt(a.ResultNotHiring), boolInt(a.ResultApplicationFiled), boolInt(a.ResultOther),
+		a.ID,
 	)
 	if err != nil {
 		return err
@@ -146,10 +267,15 @@ func (s *Store) Delete(id int64) error {
 	return nil
 }
 
+const selectCols = `id, applied_on, company, feedback_received, feedback_on,
+	activity, job_type, employer_address, employer_city_state_zip, employer_phone,
+	person_contacted, contact_by_mail, contact_email, contact_fax,
+	result_hired, start_date, result_not_hiring, result_application_filed, result_other`
+
 // Get loads one application.
 func (s *Store) Get(id int64) (Application, error) {
 	row := s.db.QueryRow(
-		`SELECT id, applied_on, company, feedback_received, feedback_on FROM applications WHERE id = ?`, id,
+		`SELECT `+selectCols+` FROM applications WHERE id = ?`, id,
 	)
 	a, err := scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -161,7 +287,7 @@ func (s *Store) Get(id int64) (Application, error) {
 // List returns every application ordered by applied_on, company, then id.
 func (s *Store) List() ([]Application, error) {
 	rows, err := s.db.Query(
-		`SELECT id, applied_on, company, feedback_received, feedback_on
+		`SELECT ` + selectCols + `
 		 FROM applications
 		 ORDER BY applied_on, company, id`,
 	)
@@ -180,37 +306,80 @@ func (s *Store) List() ([]Application, error) {
 	return out, rows.Err()
 }
 
-// Target is the weekly application goal. The default row is 5.
-func (s *Store) Target() (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT weekly_target FROM settings WHERE id = 1`).Scan(&n)
+// Settings loads the global settings row.
+func (s *Store) Settings() (Settings, error) {
+	var st Settings
+	err := s.db.QueryRow(`SELECT weekly_target, claimant_name FROM settings WHERE id = 1`).Scan(&st.WeeklyTarget, &st.ClaimantName)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("settings missing")
+		return Settings{}, fmt.Errorf("settings missing")
 	}
-	return n, err
+	return st, err
 }
 
-// SetTarget stores a positive weekly goal. It does not change application rows.
-func (s *Store) SetTarget(n int) error {
-	if n < 1 {
+// SetSettings stores the weekly goal and claimant name.
+func (s *Store) SetSettings(target int, claimantName string) error {
+	if target < 1 {
 		return invalid("Weekly target must be a positive integer.")
 	}
+	claimantName = strings.TrimSpace(claimantName)
 	_, err := s.db.Exec(
-		`INSERT INTO settings (id, weekly_target) VALUES (1, ?)
-		 ON CONFLICT(id) DO UPDATE SET weekly_target = excluded.weekly_target`, n,
+		`INSERT INTO settings (id, weekly_target, claimant_name) VALUES (1, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET weekly_target = excluded.weekly_target, claimant_name = excluded.claimant_name`,
+		target, claimantName,
 	)
 	return err
+}
+
+// Target is the weekly application goal. The default row is 5.
+func (s *Store) Target() (int, error) {
+	st, err := s.Settings()
+	if err != nil {
+		return 0, err
+	}
+	return st.WeeklyTarget, nil
+}
+
+// SetTarget stores a positive weekly goal while preserving claimant_name.
+func (s *Store) SetTarget(n int) error {
+	st, err := s.Settings()
+	if err != nil {
+		return err
+	}
+	return s.SetSettings(n, st.ClaimantName)
 }
 
 func validate(a *Application, today string) error {
 	a.Company = strings.TrimSpace(a.Company)
 	a.AppliedOn = strings.TrimSpace(a.AppliedOn)
 	a.FeedbackOn = strings.TrimSpace(a.FeedbackOn)
+	a.Activity = strings.TrimSpace(a.Activity)
+	if a.Activity == "" {
+		a.Activity = "Applied for job"
+	}
+	a.JobType = strings.TrimSpace(a.JobType)
+	a.EmployerAddress = strings.TrimSpace(a.EmployerAddress)
+	a.EmployerCityStateZip = strings.TrimSpace(a.EmployerCityStateZip)
+	a.EmployerPhone = strings.TrimSpace(a.EmployerPhone)
+	a.PersonContacted = strings.TrimSpace(a.PersonContacted)
+	a.StartDate = strings.TrimSpace(a.StartDate)
+
 	if a.Company == "" {
 		return invalid("Company is required.")
 	}
 	if _, err := week.Parse(a.AppliedOn); err != nil {
 		return invalid("Enter a real application date (YYYY-MM-DD).")
+	}
+	if !a.ResultHired {
+		if a.StartDate != "" {
+			return invalid("Start date is set but Hired is not checked.")
+		}
+	} else if a.StartDate != "" {
+		if _, err := week.Parse(a.StartDate); err != nil {
+			return invalid("Enter a real start date (YYYY-MM-DD).")
+		}
+		if a.StartDate < a.AppliedOn {
+			return invalid("Start date is before the application date.")
+		}
 	}
 	if !a.FeedbackReceived {
 		if a.FeedbackOn != "" {
@@ -252,7 +421,15 @@ func scan(row scanner) (Application, error) {
 	var a Application
 	var received int
 	var feedback sql.NullString
-	err := row.Scan(&a.ID, &a.AppliedOn, &a.Company, &received, &feedback)
+	var byMail, byEmail, byFax int
+	var hired, notHiring, appFiled, other int
+	var startDate sql.NullString
+	err := row.Scan(
+		&a.ID, &a.AppliedOn, &a.Company, &received, &feedback,
+		&a.Activity, &a.JobType, &a.EmployerAddress, &a.EmployerCityStateZip, &a.EmployerPhone,
+		&a.PersonContacted, &byMail, &byEmail, &byFax,
+		&hired, &startDate, &notHiring, &appFiled, &other,
+	)
 	if err != nil {
 		return Application{}, err
 	}
@@ -260,5 +437,15 @@ func scan(row scanner) (Application, error) {
 	if feedback.Valid {
 		a.FeedbackOn = feedback.String
 	}
+	a.ContactByMail = byMail == 1
+	a.ContactEmail = byEmail == 1
+	a.ContactFax = byFax == 1
+	a.ResultHired = hired == 1
+	if startDate.Valid {
+		a.StartDate = startDate.String
+	}
+	a.ResultNotHiring = notHiring == 1
+	a.ResultApplicationFiled = appFiled == 1
+	a.ResultOther = other == 1
 	return a, nil
 }
