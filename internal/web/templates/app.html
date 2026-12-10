@@ -1,0 +1,149 @@
+{{define "page"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work Search</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-today="{{.Today}}">
+  <header class="toolbar">
+    <div class="app-title">Work Search<span class="sub">Job applications</span></div>
+    <div class="spacer"></div>
+    <div class="metric">{{.Count}} / {{.Target}}<small>This week</small></div>
+  </header>
+  <main>
+    {{if .Notice}}<div class="notice flash" data-ms="2500">{{.Notice}}</div>{{end}}
+    {{if .Problem}}<div class="problem flash" data-ms="8000">{{.Problem}}</div>{{end}}
+
+    <div class="addbar">
+      <form class="add" method="post" action="/applications">
+        <label>Date <input type="date" name="applied_on" value="{{.Today}}" required></label>
+        <label>Company <input type="text" name="company" required></label>
+        <label class="check"><input data-feedback type="checkbox" name="feedback_received" value="on"> Feedback</label>
+        <label>Feedback date <input type="date" name="feedback_on"></label>
+        <button type="submit">Add</button>
+      </form>
+      <form class="settings" method="post" action="/settings">
+        <span class="settings-name">Settings</span>
+        <label>Weekly target <input type="number" name="weekly_target" min="1" step="1" required value="{{.Target}}"></label>
+        <button type="submit">Save</button>
+      </form>
+    </div>
+
+    {{range .Weeks}}
+    <section class="week{{if .Current}} current{{end}}" data-sunday="{{.Sunday}}">
+      <h2>
+        <span class="when">{{.Sunday}}</span>
+        <span class="range">– {{.Saturday}}</span>
+        {{if .Current}}<span class="tag">This week</span>{{end}}
+        <span class="count">{{.Count}} / {{.Target}}</span>
+        <span class="status {{.Status}}">{{.Status}}</span>
+      </h2>
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Company</th>
+            <th>Feedback</th>
+            <th>Feedback date</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{if not .Rows}}
+          <tr><td class="empty" colspan="5">No applications yet.</td></tr>
+          {{end}}
+          {{range .Rows}}
+          {{if .Editing}}
+          <tr class="editing">
+            <td><input form="edit-{{.ID}}" type="date" name="applied_on" value="{{.AppliedOn}}" required></td>
+            <td><input form="edit-{{.ID}}" type="text" name="company" value="{{.Company}}" required></td>
+            <td><input form="edit-{{.ID}}" data-feedback type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}} aria-label="Feedback received"></td>
+            <td><input form="edit-{{.ID}}" type="date" name="feedback_on" value="{{.FeedbackOn}}"></td>
+            <td class="actions">
+              <button form="edit-{{.ID}}" type="submit">Save</button>
+              <a class="btn" href="/">Cancel</a>
+              <form id="edit-{{.ID}}" method="post" action="/applications/{{.ID}}"></form>
+            </td>
+          </tr>
+          {{else}}
+          <tr>
+            <td>{{.AppliedOn}}</td>
+            <td>{{.Company}}</td>
+            <td>
+              <form id="fb-{{.ID}}" method="post" action="/applications/{{.ID}}">
+                <input type="hidden" name="applied_on" value="{{.AppliedOn}}">
+                <input type="hidden" name="company" value="{{.Company}}">
+                <input type="hidden" name="feedback_on" value="{{.FeedbackOn}}">
+              </form>
+              <input form="fb-{{.ID}}" data-feedback data-submit type="checkbox" name="feedback_received" value="on" {{if .FeedbackReceived}}checked{{end}} aria-label="Feedback received">
+            </td>
+            <td>{{.FeedbackOn}}</td>
+            <td class="actions">
+              <a class="btn" href="/?edit={{.ID}}">Edit</a>
+              {{if .Confirming}}
+              <form method="post" action="/applications/{{.ID}}/delete" class="inline">
+                <span class="confirm-note">Delete this application?</span>
+                <button type="submit">Delete</button>
+                <a class="btn" href="/">Cancel</a>
+              </form>
+              {{else}}
+              <a class="btn" href="/?confirm={{.ID}}">Delete</a>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+          {{end}}
+        </tbody>
+      </table>
+    </section>
+    {{end}}
+  </main>
+  <script>
+  (function () {
+    var today = document.body.getAttribute("data-today") || "";
+    var boxes = document.querySelectorAll("input[data-feedback]");
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].addEventListener("change", function () {
+        var form = this.form;
+        if (!form) return;
+        var date = form.querySelector("input[name=feedback_on]");
+        if (date) {
+          if (!this.checked) date.value = "";
+          else if (!date.value) date.value = today;
+        }
+        if (this.hasAttribute("data-submit")) form.submit();
+      });
+    }
+  })();
+  </script>
+  {{if or .Notice .Problem}}
+  <script>
+  (function () {
+    var url = new URL(location.href);
+    url.searchParams.delete("notice");
+    url.searchParams.delete("err");
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+    var nodes = document.querySelectorAll(".flash");
+    function hide(el) {
+      el.classList.add("flash-out");
+      setTimeout(function () { el.remove(); }, 250);
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      (function (el) {
+        var ms = Number(el.getAttribute("data-ms")) || 2500;
+        var timer = setTimeout(function () { hide(el); }, ms);
+        el.addEventListener("click", function () {
+          clearTimeout(timer);
+          hide(el);
+        });
+      })(nodes[i]);
+    }
+  })();
+  </script>
+  {{end}}
+</body>
+</html>
+{{end}}

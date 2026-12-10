@@ -1,0 +1,238 @@
+package web
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"work-search/internal/store"
+	"work-search/internal/week"
+)
+
+func newTest(t *testing.T) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "worksearch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv, err := New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Now = func() time.Time {
+		return time.Date(2026, 3, 18, 9, 0, 0, 0, week.Chicago)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func post(t *testing.T, base, path string, vals url.Values) string {
+	t.Helper()
+	resp, err := http.PostForm(base+path, vals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode >= 400 {
+		t.Fatalf("POST %s: %d\n%s", path, resp.StatusCode, body)
+	}
+	return string(body)
+}
+
+func get(t *testing.T, raw string) string {
+	t.Helper()
+	resp, err := http.Get(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode >= 400 {
+		t.Fatalf("GET %s: %d\n%s", raw, resp.StatusCode, body)
+	}
+	return string(body)
+}
+
+func TestHomeShowsWeekCount(t *testing.T) {
+	ts := newTest(t)
+	empty := get(t, ts.URL+"/")
+	for _, want := range []string{
+		"Work Search",
+		"Job applications",
+		"This week",
+		"0 / 5",
+		">short<",
+		"No applications yet.",
+		`data-sunday="2026-03-15"`,
+		`value="2026-03-18"`,
+	} {
+		if !strings.Contains(empty, want) {
+			t.Errorf("empty home missing %q", want)
+		}
+	}
+
+	added := post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-03-16"},
+		"company":    {"Current Co"},
+	})
+	if !strings.Contains(added, "Application added.") || !strings.Contains(added, `data-ms="2500"`) || !strings.Contains(added, "history.replaceState") {
+		t.Fatal("missing success banner")
+	}
+	post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-03-10"},
+		"company":    {"Older Co"},
+	})
+	post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2025-12-31"},
+		"company":    {"Year Co"},
+	})
+
+	home := get(t, ts.URL+"/")
+	for _, want := range []string{
+		"Current Co",
+		"Older Co",
+		"Year Co",
+		"1 / 5",
+		">short<",
+		"This week",
+		`data-sunday="2026-03-15"`,
+		`data-sunday="2026-03-08"`,
+		`data-sunday="2025-12-28"`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home missing %q", want)
+		}
+	}
+	current := strings.Index(home, `data-sunday="2026-03-15"`)
+	older := strings.Index(home, `data-sunday="2026-03-08"`)
+	year := strings.Index(home, `data-sunday="2025-12-28"`)
+	if current < 0 || older < current || year < older {
+		t.Fatalf("week order current=%d older=%d year=%d", current, older, year)
+	}
+	if strings.Count(home, "This week") != 2 {
+		t.Fatalf("This week count = %d, want 2 (toolbar label and week tag)", strings.Count(home, "This week"))
+	}
+}
+
+func TestEditFeedbackAndDelete(t *testing.T) {
+	ts := newTest(t)
+	post(t, ts.URL, "/applications", url.Values{
+		"applied_on":        {"2026-03-16"},
+		"company":           {"Acme"},
+		"feedback_received": {"on"},
+		"feedback_on":       {"2026-03-20"},
+	})
+	page := get(t, ts.URL+"/")
+	if !strings.Contains(page, "Acme") || !strings.Contains(page, "2026-03-20") {
+		t.Fatalf("missing feedback date:\n%s", page)
+	}
+
+	cleared := post(t, ts.URL, "/applications/1", url.Values{
+		"applied_on": {"2026-03-16"},
+		"company":    {"Acme"},
+	})
+	if strings.Contains(cleared, "2026-03-20") {
+		t.Fatal("feedback date was not cleared")
+	}
+	if !strings.Contains(cleared, "Application updated.") || !strings.Contains(cleared, `data-ms="2500"`) {
+		t.Fatal("missing success banner")
+	}
+
+	filled := post(t, ts.URL, "/applications/1", url.Values{
+		"applied_on":        {"2026-03-16"},
+		"company":           {"Acme"},
+		"feedback_received": {"on"},
+	})
+	if !strings.Contains(filled, ">2026-03-18<") {
+		t.Fatal("checking feedback with no date did not fill today")
+	}
+
+	edit := get(t, ts.URL+"/?edit=1")
+	if !strings.Contains(edit, ">Save<") || !strings.Contains(edit, `value="Acme"`) {
+		t.Fatal("edit row did not replace the application")
+	}
+	updated := post(t, ts.URL, "/applications/1", url.Values{
+		"applied_on": {"2026-03-17"},
+		"company":    {"Updated Co"},
+	})
+	if !strings.Contains(updated, "Updated Co") || strings.Contains(updated, ">Acme<") {
+		t.Fatal("edit did not save")
+	}
+
+	confirm := get(t, ts.URL+"/?confirm=1")
+	if !strings.Contains(confirm, "Delete this application?") {
+		t.Fatal("delete did not ask for confirmation")
+	}
+	gone := post(t, ts.URL, "/applications/1/delete", nil)
+	if strings.Contains(gone, "Updated Co") {
+		t.Fatal("application was not deleted")
+	}
+	if !strings.Contains(gone, "0 / 5") || !strings.Contains(gone, "Application deleted.") {
+		t.Fatal("delete did not refresh the week count")
+	}
+}
+
+func TestTargetChangesCountLabel(t *testing.T) {
+	ts := newTest(t)
+	post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-03-16"},
+		"company":    {"Acme"},
+	})
+	page := post(t, ts.URL, "/settings", url.Values{"weekly_target": {"1"}})
+	if !strings.Contains(page, "1 / 1") || !strings.Contains(page, ">met<") {
+		t.Fatalf("target did not change the count:\n%s", page)
+	}
+	if !strings.Contains(page, "Acme") || !strings.Contains(page, "2026-03-16") {
+		t.Fatal("target update rewrote the application")
+	}
+	bad := post(t, ts.URL, "/settings", url.Values{"weekly_target": {"0"}})
+	if !strings.Contains(bad, "Weekly target must be a positive integer.") || !strings.Contains(bad, `data-ms="8000"`) {
+		t.Fatal("missing target error banner")
+	}
+	if !strings.Contains(bad, "1 / 1") {
+		t.Fatal("rejected target was stored")
+	}
+}
+
+func TestRejectsInvalidApplication(t *testing.T) {
+	ts := newTest(t)
+	badDate := post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-02-31"},
+		"company":    {"Acme"},
+	})
+	if !strings.Contains(badDate, "Enter a real application date") || !strings.Contains(badDate, `data-ms="8000"`) {
+		t.Fatal("missing date error")
+	}
+	empty := post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-03-16"},
+		"company":    {"   "},
+	})
+	if !strings.Contains(empty, "Company is required.") {
+		t.Fatal("missing company error")
+	}
+	if strings.Contains(empty, "Acme") {
+		t.Fatal("invalid application was stored")
+	}
+}
+
+func TestStaticCSS(t *testing.T) {
+	ts := newTest(t)
+	body := get(t, ts.URL+"/static/app.css")
+	if !strings.Contains(body, "#3f51b5") || !strings.Contains(body, "#fafafa") {
+		t.Fatal("css missing the page colors")
+	}
+}
