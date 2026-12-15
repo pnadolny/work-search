@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 INSERT OR IGNORE INTO settings (id, weekly_target) VALUES (1, 5);
+
+CREATE TABLE IF NOT EXISTS week_claims (
+  sunday TEXT PRIMARY KEY,
+  claim_filed_on TEXT,
+  payment_received INTEGER NOT NULL DEFAULT 0 CHECK (payment_received IN (0, 1)),
+  payment_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (payment_amount_cents >= 0)
+);
 `
 
 // Application is one work-search activity/application. Dates are YYYY-MM-DD civil dates.
@@ -88,6 +95,14 @@ type Application struct {
 type Settings struct {
 	WeeklyTarget int
 	ClaimantName string
+}
+
+// WeekClaim records TWC claim filing and payment status for a Sunday-Saturday week.
+type WeekClaim struct {
+	Sunday             string
+	ClaimFiledOn       string
+	PaymentReceived    bool
+	PaymentAmountCents int64
 }
 
 // Store is one SQLite file.
@@ -346,6 +361,66 @@ func (s *Store) SetTarget(n int) error {
 		return err
 	}
 	return s.SetSettings(n, st.ClaimantName)
+}
+
+// ListWeekClaims returns saved TWC claim/payment records keyed by week Sunday.
+func (s *Store) ListWeekClaims() (map[string]WeekClaim, error) {
+	rows, err := s.db.Query(
+		`SELECT sunday, claim_filed_on, payment_received, payment_amount_cents FROM week_claims`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]WeekClaim{}
+	for rows.Next() {
+		var c WeekClaim
+		var filed sql.NullString
+		var received int
+		if err := rows.Scan(&c.Sunday, &filed, &received, &c.PaymentAmountCents); err != nil {
+			return nil, err
+		}
+		if filed.Valid {
+			c.ClaimFiledOn = filed.String
+		}
+		c.PaymentReceived = received == 1
+		out[c.Sunday] = c
+	}
+	return out, rows.Err()
+}
+
+// UpsertWeekClaim saves or clears TWC claim filing and payment info for a week.
+func (s *Store) UpsertWeekClaim(c WeekClaim) error {
+	sun, _, err := week.Bounds(strings.TrimSpace(c.Sunday))
+	if err != nil {
+		return invalid("Invalid week date.")
+	}
+	c.Sunday = sun
+	c.ClaimFiledOn = strings.TrimSpace(c.ClaimFiledOn)
+	if c.ClaimFiledOn != "" {
+		if _, err := week.Parse(c.ClaimFiledOn); err != nil {
+			return invalid("Enter a real claim filed date (YYYY-MM-DD).")
+		}
+	}
+	if !c.PaymentReceived {
+		c.PaymentAmountCents = 0
+	} else if c.PaymentAmountCents < 0 {
+		return invalid("Payment amount cannot be negative.")
+	}
+	if c.ClaimFiledOn == "" && !c.PaymentReceived {
+		_, err := s.db.Exec(`DELETE FROM week_claims WHERE sunday = ?`, c.Sunday)
+		return err
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO week_claims (sunday, claim_filed_on, payment_received, payment_amount_cents)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(sunday) DO UPDATE SET
+			claim_filed_on = excluded.claim_filed_on,
+			payment_received = excluded.payment_received,
+			payment_amount_cents = excluded.payment_amount_cents`,
+		c.Sunday, nullDate(c.ClaimFiledOn), boolInt(c.PaymentReceived), c.PaymentAmountCents,
+	)
+	return err
 }
 
 func validate(a *Application, today string) error {

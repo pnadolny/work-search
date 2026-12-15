@@ -4,6 +4,7 @@ package web
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -53,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /applications/{id}/feedback", s.updateFeedback)
 	mux.HandleFunc("POST /applications/{id}/delete", s.remove)
 	mux.HandleFunc("POST /settings", s.settings)
+	mux.HandleFunc("POST /weeks/{sunday}/claim", s.updateWeekClaim)
 	mux.HandleFunc("/weeks/{sunday}/pdf", s.exportPDF)
 	return mux
 }
@@ -91,23 +93,27 @@ type appRow struct {
 }
 
 type weekGroup struct {
-	Sunday   string
-	Saturday string
-	Current  bool
-	Count    int
-	Target   int
-	Status   string
-	Rows     []appRow
+	Sunday          string
+	Saturday        string
+	Current         bool
+	Count           int
+	Target          int
+	Status          string
+	ClaimFiledOn    string
+	PaymentReceived bool
+	PaymentAmount   string
+	Rows            []appRow
 }
 
 type viewData struct {
-	Today   string
-	Count   int
-	Target  int
-	Status  string
-	Notice  string
-	Problem string
-	Weeks   []weekGroup
+	Today     string
+	Count     int
+	Target    int
+	Status    string
+	TotalPaid string
+	Notice    string
+	Problem   string
+	Weeks     []weekGroup
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
@@ -125,13 +131,23 @@ func (s *Server) view(r *http.Request) (viewData, error) {
 	if err != nil {
 		return viewData{}, err
 	}
+	claims, err := s.Store.ListWeekClaims()
+	if err != nil {
+		return viewData{}, err
+	}
 	st, err := s.Store.Settings()
 	if err != nil {
 		return viewData{}, err
 	}
-	weeks, err := groupWeeks(apps, today, st.WeeklyTarget)
+	weeks, err := groupWeeks(apps, claims, today, st.WeeklyTarget)
 	if err != nil {
 		return viewData{}, err
+	}
+	var totalCents int64
+	for _, c := range claims {
+		if c.PaymentReceived {
+			totalCents += c.PaymentAmountCents
+		}
 	}
 	editID := queryID(r, "edit")
 	confirmID := queryID(r, "confirm")
@@ -146,13 +162,14 @@ func (s *Server) view(r *http.Request) (viewData, error) {
 		}
 	}
 	return viewData{
-		Today:   today,
-		Count:   weeks[0].Count,
-		Target:  st.WeeklyTarget,
-		Status:  weeks[0].Status,
-		Notice:  r.URL.Query().Get("notice"),
-		Problem: r.URL.Query().Get("err"),
-		Weeks:   weeks,
+		Today:     today,
+		Count:     weeks[0].Count,
+		Target:    st.WeeklyTarget,
+		Status:    weeks[0].Status,
+		TotalPaid: formatDollars(totalCents),
+		Notice:    r.URL.Query().Get("notice"),
+		Problem:   r.URL.Query().Get("err"),
+		Weeks:     weeks,
 	}, nil
 }
 
@@ -161,7 +178,7 @@ type bucket struct {
 	rows     []appRow
 }
 
-func groupWeeks(apps []store.Application, today string, target int) ([]weekGroup, error) {
+func groupWeeks(apps []store.Application, claims map[string]store.WeekClaim, today string, target int) ([]weekGroup, error) {
 	sunToday, satToday, err := week.Bounds(today)
 	if err != nil {
 		return nil, err
@@ -199,6 +216,16 @@ func groupWeeks(apps []store.Application, today string, target int) ([]weekGroup
 			ResultOther:            a.ResultOther,
 		})
 	}
+	for sun := range claims {
+		if buckets[sun] != nil {
+			continue
+		}
+		_, sat, err := week.Bounds(sun)
+		if err != nil {
+			continue
+		}
+		buckets[sun] = &bucket{saturday: sat}
+	}
 	// The current week is always shown, including when it has no applications.
 	var others []string
 	for sun := range buckets {
@@ -207,28 +234,35 @@ func groupWeeks(apps []store.Application, today string, target int) ([]weekGroup
 		}
 	}
 	sort.Slice(others, func(i, j int) bool { return others[i] > others[j] })
-	out := []weekGroup{makeWeek(sunToday, satToday, buckets[sunToday], target, true)}
+	out := []weekGroup{makeWeek(sunToday, satToday, buckets[sunToday], claims[sunToday], target, true)}
 	for _, sun := range others {
 		b := buckets[sun]
-		out = append(out, makeWeek(sun, b.saturday, b, target, false))
+		out = append(out, makeWeek(sun, b.saturday, b, claims[sun], target, false))
 	}
 	return out, nil
 }
 
-func makeWeek(sunday, saturday string, b *bucket, target int, current bool) weekGroup {
+func makeWeek(sunday, saturday string, b *bucket, claim store.WeekClaim, target int, current bool) weekGroup {
 	var rows []appRow
 	if b != nil {
 		rows = b.rows
 	}
 	count := len(rows)
+	amount := ""
+	if claim.PaymentReceived && claim.PaymentAmountCents > 0 {
+		amount = formatDollars(claim.PaymentAmountCents)
+	}
 	return weekGroup{
-		Sunday:   sunday,
-		Saturday: saturday,
-		Current:  current,
-		Count:    count,
-		Target:   target,
-		Status:   weekStatus(count, target),
-		Rows:     rows,
+		Sunday:          sunday,
+		Saturday:        saturday,
+		Current:         current,
+		Count:           count,
+		Target:          target,
+		Status:          weekStatus(count, target),
+		ClaimFiledOn:    claim.ClaimFiledOn,
+		PaymentReceived: claim.PaymentReceived,
+		PaymentAmount:   amount,
+		Rows:            rows,
 	}
 }
 
@@ -328,6 +362,83 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, "/", "Weekly target updated.", "")
+}
+
+func (s *Server) updateWeekClaim(w http.ResponseWriter, r *http.Request) {
+	sundayParam := r.PathValue("sunday")
+	sun, _, err := week.Bounds(sundayParam)
+	if err != nil {
+		redirect(w, r, "/", "", "Invalid week date.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		redirect(w, r, "/", "", "The form could not be read.")
+		return
+	}
+	received := formBool(r.Form.Get("payment_received"))
+	var cents int64
+	if received {
+		cents, err = parseCents(r.Form.Get("payment_amount"))
+		if err != nil {
+			redirect(w, r, "/", "", err.Error())
+			return
+		}
+	}
+	claim := store.WeekClaim{
+		Sunday:             sun,
+		ClaimFiledOn:       strings.TrimSpace(r.Form.Get("claim_filed_on")),
+		PaymentReceived:    received,
+		PaymentAmountCents: cents,
+	}
+	if err := s.Store.UpsertWeekClaim(claim); err != nil {
+		s.writeErr(w, r, "/", err)
+		return
+	}
+	redirect(w, r, "/", "TWC claim saved.", "")
+}
+
+func formatDollars(cents int64) string {
+	return fmt.Sprintf("%.2f", float64(cents)/100)
+}
+
+func parseCents(raw string) (int64, error) {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "$"))
+	s = strings.ReplaceAll(s, ",", "")
+	if s == "" {
+		return 0, nil
+	}
+	if strings.HasPrefix(s, "-") {
+		return 0, errors.New("Payment amount cannot be negative.")
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 2 {
+		return 0, errors.New("Enter a valid payment amount (e.g. 577.00).")
+	}
+	wholePart := parts[0]
+	if wholePart == "" {
+		wholePart = "0"
+	}
+	dollars, err := strconv.ParseInt(wholePart, 10, 64)
+	if err != nil || dollars < 0 {
+		return 0, errors.New("Enter a valid payment amount (e.g. 577.00).")
+	}
+	var frac int64
+	if len(parts) == 2 {
+		f := parts[1]
+		if len(f) > 2 {
+			return 0, errors.New("Payment amount can have at most two decimal places.")
+		}
+		if len(f) == 1 {
+			f += "0"
+		}
+		if f != "" {
+			frac, err = strconv.ParseInt(f, 10, 64)
+			if err != nil || frac < 0 {
+				return 0, errors.New("Enter a valid payment amount (e.g. 577.00).")
+			}
+		}
+	}
+	return dollars*100 + frac, nil
 }
 
 func (s *Server) exportPDF(w http.ResponseWriter, r *http.Request) {

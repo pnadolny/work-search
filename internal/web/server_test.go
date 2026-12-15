@@ -301,3 +301,71 @@ func TestTWCFieldsAndPDFExport(t *testing.T) {
 		t.Fatal("name or SSN was persisted after PDF export")
 	}
 }
+
+func TestWeekClaimAndTotalPaid(t *testing.T) {
+	ts := newTest(t)
+
+	saved := post(t, ts.URL, "/weeks/2026-03-15/claim", url.Values{
+		"claim_filed_on":   {"2026-03-22"},
+		"payment_received": {"on"},
+		"payment_amount":   {"564.50"},
+	})
+	for _, want := range []string{
+		"TWC claim saved.",
+		"Filed 2026-03-22",
+		"Paid $564.50",
+		"$564.50<small>Total TWC paid</small>",
+	} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("saved page missing %q", want)
+		}
+	}
+
+	// Saving a claim for an older week with 0 applications still displays that week and sums Total TWC paid.
+	older := post(t, ts.URL, "/weeks/2026-03-08/claim", url.Values{
+		"claim_filed_on":   {"2026-03-15"},
+		"payment_received": {"on"},
+		"payment_amount":   {"500"},
+	})
+	for _, want := range []string{
+		`data-sunday="2026-03-08"`,
+		"Filed 2026-03-15",
+		"Paid $500.00",
+		"$1064.50<small>Total TWC paid</small>",
+	} {
+		if !strings.Contains(older, want) {
+			t.Errorf("older page missing %q", want)
+		}
+	}
+
+	// Unchecking payment clears the amount for that week and updates the total.
+	unchecked := post(t, ts.URL, "/weeks/2026-03-15/claim", url.Values{
+		"claim_filed_on": {"2026-03-22"},
+		"payment_amount": {"564.50"},
+	})
+	if !strings.Contains(unchecked, "Filed 2026-03-22") {
+		t.Fatal("claim_filed_on was lost when unchecking payment")
+	}
+	if strings.Contains(unchecked, "Paid $564.50") {
+		t.Fatal("Paid $564.50 badge was not cleared")
+	}
+	if !strings.Contains(unchecked, "$500.00<small>Total TWC paid</small>") {
+		t.Fatal("Total TWC paid did not update to $500.00")
+	}
+
+	// Validation errors render an error banner.
+	badDate := post(t, ts.URL, "/weeks/2026-03-15/claim", url.Values{
+		"claim_filed_on": {"2026-02-31"},
+	})
+	if !strings.Contains(badDate, `data-ms="8000"`) {
+		t.Fatal("expected error banner for invalid claim date")
+	}
+
+	badAmount := post(t, ts.URL, "/weeks/2026-03-15/claim", url.Values{
+		"payment_received": {"on"},
+		"payment_amount":   {"-10"},
+	})
+	if !strings.Contains(badAmount, `data-ms="8000"`) {
+		t.Fatal("expected error banner for negative payment amount")
+	}
+}

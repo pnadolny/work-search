@@ -207,3 +207,76 @@ func TestTargetUpdate(t *testing.T) {
 		t.Fatalf("settings rows after reopen = %d", n)
 	}
 }
+
+func TestWeekClaims(t *testing.T) {
+	s := openTest(t)
+
+	claims, err := s.ListWeekClaims()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 0 {
+		t.Fatalf("initial claims = %+v, want empty", claims)
+	}
+
+	// Passing a mid-week date canonicalizes to that week's Sunday (2026-03-15).
+	if err := s.UpsertWeekClaim(WeekClaim{
+		Sunday:             "2026-03-18",
+		ClaimFiledOn:       "2026-03-22",
+		PaymentReceived:    true,
+		PaymentAmountCents: 56400,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = s.ListWeekClaims()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := claims["2026-03-15"]
+	if !ok {
+		t.Fatalf("missing canonicalized Sunday 2026-03-15 in %+v", claims)
+	}
+	if got.ClaimFiledOn != "2026-03-22" || !got.PaymentReceived || got.PaymentAmountCents != 56400 {
+		t.Fatalf("got claim = %+v", got)
+	}
+
+	// Unchecking payment clears PaymentAmountCents while keeping ClaimFiledOn.
+	if err := s.UpsertWeekClaim(WeekClaim{
+		Sunday:             "2026-03-15",
+		ClaimFiledOn:       "2026-03-22",
+		PaymentReceived:    false,
+		PaymentAmountCents: 56400,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = s.ListWeekClaims()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = claims["2026-03-15"]
+	if got.PaymentReceived || got.PaymentAmountCents != 0 || got.ClaimFiledOn != "2026-03-22" {
+		t.Fatalf("after uncheck = %+v", got)
+	}
+
+	// Clearing both ClaimFiledOn and PaymentReceived deletes the row.
+	if err := s.UpsertWeekClaim(WeekClaim{Sunday: "2026-03-15"}); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = s.ListWeekClaims()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 0 {
+		t.Fatalf("expected row to be deleted, got %+v", claims)
+	}
+
+	if err := s.UpsertWeekClaim(WeekClaim{Sunday: "bad-date"}); err == nil {
+		t.Fatal("expected invalid sunday to fail")
+	}
+	if err := s.UpsertWeekClaim(WeekClaim{Sunday: "2026-03-15", ClaimFiledOn: "2026-02-31"}); err == nil {
+		t.Fatal("expected invalid claim_filed_on to fail")
+	}
+	if err := s.UpsertWeekClaim(WeekClaim{Sunday: "2026-03-15", PaymentReceived: true, PaymentAmountCents: -100}); err == nil {
+		t.Fatal("expected negative payment amount to fail")
+	}
+}

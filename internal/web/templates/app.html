@@ -11,6 +11,7 @@
   <header class="toolbar">
     <div class="app-title">Work Search<span class="sub">Job applications &amp; TWC log</span></div>
     <div class="spacer"></div>
+    <div class="metric">${{.TotalPaid}}<small>Total TWC paid</small></div>
     <div class="metric">{{.Count}} / {{.Target}}<small>This week</small></div>
   </header>
   <main>
@@ -94,9 +95,18 @@
         {{if .Current}}<span class="tag">This week</span>{{end}}
         <span class="count">{{.Count}} / {{.Target}}</span>
         <span class="status {{.Status}}">{{.Status}}</span>
+        {{if .ClaimFiledOn}}<span class="badge">Filed {{.ClaimFiledOn}}</span>{{end}}
+        {{if .PaymentReceived}}<span class="badge badge-met">Paid{{if .PaymentAmount}} ${{.PaymentAmount}}{{end}}</span>{{end}}
         <span class="spacer"></span>
         <button type="button" class="btn-export" data-export-week="{{.Sunday}}" data-export-range="{{.Sunday}} – {{.Saturday}}">Export TWC PDF</button>
       </h2>
+      <form class="week-claim" method="post" action="/weeks/{{.Sunday}}/claim">
+        <span class="claim-label">TWC Claim</span>
+        <label>Claim filed <input type="date" name="claim_filed_on" value="{{.ClaimFiledOn}}"></label>
+        <label class="check"><input data-payment type="checkbox" name="payment_received" value="on" {{if .PaymentReceived}}checked{{end}}> Payment received</label>
+        <label>Amount ($) <input type="number" name="payment_amount" step="0.01" min="0" placeholder="0.00" value="{{.PaymentAmount}}"></label>
+        <button type="submit" class="btn-claim">Save</button>
+      </form>
       <table class="data">
         <thead>
           <tr>
@@ -268,6 +278,17 @@
         var startDate = form.querySelector("input[name=start_date]");
         if (startDate && !this.checked) {
           startDate.value = "";
+        }
+      });
+    }
+    var paymentBoxes = document.querySelectorAll("input[data-payment]");
+    for (var p = 0; p < paymentBoxes.length; p++) {
+      paymentBoxes[p].addEventListener("change", function () {
+        var form = this.form;
+        if (!form) return;
+        var amount = form.querySelector("input[name=payment_amount]");
+        if (amount && !this.checked) {
+          amount.value = "";
         }
       });
     }

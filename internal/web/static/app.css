@@ -271,6 +271,33 @@ dialog.export-dialog h3 {
 .status.short { color: var(--short); }
 .status.met { color: var(--met); }
 
+.week-claim {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: flex-end;
+  padding: 8px 16px 10px;
+  background: white;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.claim-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--indigo);
+  padding-bottom: 8px;
+}
+
+.week-claim input[name="payment_amount"] {
+  width: 6.5rem;
+}
+
+.btn-claim {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
 table.data {
   width: 100%;
   border-collapse: collapse;
