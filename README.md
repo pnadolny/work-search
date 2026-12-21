@@ -12,6 +12,8 @@ A local log of job applications and Texas Workforce Commission (TWC) work-search
 
 > **Important:** This app collects no personal information, telemetry, or analytics, and makes no external network requests. Everything stays on your machine in the local SQLite database (`data/worksearch.db`), and your Name and Social Security # entered for PDF export are never saved.
 
+> **Disclaimer:** Use this app at your own risk. It is not an official TWC tool. TWC can audit your work search log at any time, and you are responsible for the accuracy of what you record and submit. A filled PDF does not guarantee that a week will be accepted.
+
 ![Work Search](screen-shot.png)
 
 ## Requirements
