@@ -1,6 +1,6 @@
 # Work Search
 
-A local log of job applications and Texas Workforce Commission (TWC) work-search activity.
+A local log of job applications and Texas Workforce Commission (TWC) work-search activity. This app was vibe coded.
 
 - Logs each activity with a date, activity type, job type, employer details, how you contacted them, and the result.
 - Groups entries into Sunday–Saturday weeks and shows whether you hit a weekly target (default 5).
