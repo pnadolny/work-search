@@ -369,3 +369,42 @@ func TestWeekClaimAndTotalPaid(t *testing.T) {
 		t.Fatal("expected error banner for negative payment amount")
 	}
 }
+
+func TestPaidWeekCollapsesByDefault(t *testing.T) {
+	ts := newTest(t)
+
+	post(t, ts.URL, "/applications", url.Values{
+		"applied_on": {"2026-03-16"},
+		"company":    {"Paid Week Co"},
+	})
+	before := get(t, ts.URL+"/")
+	if strings.Contains(before, `class="week current collapsed"`) {
+		t.Fatal("unpaid week should not be collapsed")
+	}
+	if !strings.Contains(before, `data-toggle-week="2026-03-15" aria-expanded="true"`) {
+		t.Fatal("unpaid week toggle should be aria-expanded=true")
+	}
+
+	paid := post(t, ts.URL, "/weeks/2026-03-15/claim", url.Values{
+		"claim_filed_on":   {"2026-03-22"},
+		"payment_received": {"on"},
+		"payment_amount":   {"577.00"},
+	})
+	for _, want := range []string{
+		`class="week current collapsed"`,
+		`data-toggle-week="2026-03-15" aria-expanded="false"`,
+		`class="week-claim"`,
+		`Paid $577.00`,
+		`1 / 5`,
+	} {
+		if !strings.Contains(paid, want) {
+			t.Errorf("paid week missing %q", want)
+		}
+	}
+
+	// Editing a row inside a paid week keeps that week expanded.
+	editing := get(t, ts.URL+"/?edit=1")
+	if strings.Contains(editing, `class="week current collapsed"`) {
+		t.Fatal("paid week should expand when editing a row inside it")
+	}
+}

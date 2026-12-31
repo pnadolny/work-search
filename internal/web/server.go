@@ -102,6 +102,7 @@ type weekGroup struct {
 	ClaimFiledOn    string
 	PaymentReceived bool
 	PaymentAmount   string
+	Collapsed       bool
 	Rows            []appRow
 }
 
@@ -156,8 +157,10 @@ func (s *Server) view(r *http.Request) (viewData, error) {
 			id := weeks[i].Rows[j].ID
 			if id == editID {
 				weeks[i].Rows[j].Editing = true
+				weeks[i].Collapsed = false
 			} else if id == confirmID {
 				weeks[i].Rows[j].Confirming = true
+				weeks[i].Collapsed = false
 			}
 		}
 	}
@@ -262,6 +265,7 @@ func makeWeek(sunday, saturday string, b *bucket, claim store.WeekClaim, target 
 		ClaimFiledOn:    claim.ClaimFiledOn,
 		PaymentReceived: claim.PaymentReceived,
 		PaymentAmount:   amount,
+		Collapsed:       claim.PaymentReceived,
 		Rows:            rows,
 	}
 }

@@ -88,8 +88,11 @@
     </div>
 
     {{range .Weeks}}
-    <section class="week{{if .Current}} current{{end}}" data-sunday="{{.Sunday}}">
+    <section class="week{{if .Current}} current{{end}}{{if .Collapsed}} collapsed{{end}}" data-sunday="{{.Sunday}}">
       <h2>
+        <button type="button" class="week-toggle" data-toggle-week="{{.Sunday}}" aria-expanded="{{if .Collapsed}}false{{else}}true{{end}}" aria-controls="week-table-{{.Sunday}}" title="{{if .Collapsed}}Expand applications{{else}}Collapse applications{{end}}">
+          <span class="chevron" aria-hidden="true"></span>
+        </button>
         <span class="when">{{.Sunday}}</span>
         <span class="range">– {{.Saturday}}</span>
         {{if .Current}}<span class="tag">This week</span>{{end}}
@@ -107,7 +110,7 @@
         <label>Amount ($) <input type="number" name="payment_amount" step="0.01" min="0" placeholder="0.00" value="{{.PaymentAmount}}"></label>
         <button type="submit" class="btn-claim">Save</button>
       </form>
-      <table class="data">
+      <table class="data" id="week-table-{{.Sunday}}">
         <thead>
           <tr>
             <th>Date &amp; Activity</th>
@@ -323,6 +326,16 @@
           exportForm.reset();
           dialog.close();
         }, 150);
+      });
+    }
+    var weekToggles = document.querySelectorAll("[data-toggle-week]");
+    for (var t = 0; t < weekToggles.length; t++) {
+      weekToggles[t].addEventListener("click", function () {
+        var section = this.closest(".week");
+        if (!section) return;
+        var collapsed = section.classList.toggle("collapsed");
+        this.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        this.setAttribute("title", collapsed ? "Expand applications" : "Collapse applications");
       });
     }
   })();
